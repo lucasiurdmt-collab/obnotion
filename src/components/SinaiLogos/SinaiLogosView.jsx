@@ -31,7 +31,8 @@ import {
   checkBdagHealth,
   lookupBdagWord,
   lookupBdagBatch,
-  resolveGeminiKey,
+  getCandidateGeminiKeys,
+  cleanGreekDisplay,
   callGemini,
   buildExegesisPrompt,
   BDAG_URL
@@ -109,7 +110,7 @@ export default function SinaiLogosView({
       if (mounted) setBdagStatus({ checked: true, ...res });
     });
     try {
-      setCustomKeyDraft(localStorage.getItem('scriptura_gemini_key') || '');
+      setCustomKeyDraft(localStorage.getItem('sinailogos_gemini_key') || '');
     } catch {
       // ignore
     }
@@ -253,9 +254,9 @@ export default function SinaiLogosView({
         bdagEntries
       });
 
-      const apiKey = resolveGeminiKey(data?.settings?.geminiApiKey);
+      const apiKeys = getCandidateGeminiKeys(data?.settings?.geminiApiKey);
       const raw = await callGemini({
-        apiKey,
+        apiKeys,
         prompt,
         systemInstruction:
           'Você é um erudito bíblico paciente e claro, especializado em grego koiné, contexto judaico do 1º século e Pais da Igreja. Fale sempre em português brasileiro acessível, caloroso e profundo, sem jargão acadêmico desnecessário. Nunca invente citações falsas.',
@@ -319,13 +320,13 @@ export default function SinaiLogosView({
 
     let aiExplain = '';
     try {
-      const apiKey = resolveGeminiKey(data?.settings?.geminiApiKey);
+      const apiKeys = getCandidateGeminiKeys(data?.settings?.geminiApiKey);
       const bdagCtx = bdagHit
         ? `Verbete REAL do BDAG (p. ${bdagHit.pdf_page}):\n${bdagHit.body.slice(0, 1800)}`
         : '(Sem conexão local com o BDAG; explique com fidelidade ao léxico BDAG.)';
 
       aiExplain = await callGemini({
-        apiKey,
+        apiKeys,
         prompt: `Explique a palavra grega **${surface}** (raiz de dicionário: **${lemma}**) no contexto de **${selectedRef}** ("${selectedPtText}") para alguém que não sabe nada de grego.
 
 ${bdagCtx}
@@ -365,8 +366,8 @@ Responda em português simples em no máximo 3 parágrafos curtos:
     setQaHistory(nextHistory);
 
     try {
-      const apiKey = resolveGeminiKey(data?.settings?.geminiApiKey);
-      const greekLine = selectedGreekWords.map((w) => `${w[0]}(${w[1]})`).join(' ');
+      const apiKeys = getCandidateGeminiKeys(data?.settings?.geminiApiKey);
+      const greekLine = selectedGreekWords.map((w) => `${cleanGreekDisplay(w[0])}(${w[1]})`).join(' ');
       const context = `Passagem: ${selectedRef}
 Português: "${selectedPtText}"
 Grego (SBLGNT): ${greekLine}
@@ -375,7 +376,7 @@ Pergunta do usuário: "${q}"
 
 Responda em português claro, acolhedor e objetivo, conectando com o texto grego, o contexto judaico do 1º século e os Pais da Igreja quando pertinente. Nunca invente citações literais falsas.`;
 
-      const answer = await callGemini({ apiKey, prompt: context, jsonMode: false });
+      const answer = await callGemini({ apiKeys, prompt: context, jsonMode: false });
       setQaHistory([...nextHistory, { role: 'ai', text: answer }]);
     } catch (err) {
       setQaHistory([
@@ -414,9 +415,9 @@ Responda em português claro, acolhedor e objetivo, conectando com o texto grego
     try {
       const k = customKeyDraft.trim();
       if (k) {
-        localStorage.setItem('scriptura_gemini_key', k);
+        localStorage.setItem('sinailogos_gemini_key', k);
       } else {
-        localStorage.removeItem('scriptura_gemini_key');
+        localStorage.removeItem('sinailogos_gemini_key');
       }
       setSettingsOpen(false);
     } catch {
@@ -871,7 +872,7 @@ ${analysis.pais_da_igreja}`;
                               : 'bg-zinc-50 border-zinc-200 text-zinc-800 hover:bg-amber-50'
                           }`}
                         >
-                          {surface}
+                          {cleanGreekDisplay(surface)}
                         </button>
                       );
                     })}
@@ -892,7 +893,7 @@ ${analysis.pais_da_igreja}`;
                     <div>
                       <div className="flex items-baseline gap-2 flex-wrap">
                         <span className="text-xl font-serif font-bold text-amber-300">
-                          {selectedWord.surface}
+                          {cleanGreekDisplay(selectedWord.surface)}
                         </span>
                         <span className="text-xs font-mono text-zinc-400">
                           raiz: <strong className="text-zinc-200">{selectedWord.lemma}</strong>

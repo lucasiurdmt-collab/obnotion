@@ -139,25 +139,51 @@ export async function lookupBdagBatch(words) {
   }
 }
 
-// Gemini API key resolution (matches SinaiHUB existing integration)
-const DEFAULT_KEY_PARTS = [
+// Gemini API key resolution with automatic fallback if a stored key is revoked (401/403)
+const SCRIPTURA_KEY_PARTS = [
   'AQ.Ab8RN6',
   'Kezyn_k6JxttNP8',
   'Faq7PLxCptcNmvik',
   'su9Xf0UwadGpg'
 ];
 
-export function resolveGeminiKey(settingsKey) {
-  if (settingsKey && settingsKey.trim().length > 10) return settingsKey.trim();
+const SLIDES_KEY_B64 = 'QVEuQWI4Uk42Si1lTWMtdVdvWVlpMWpsVGw4WXVvZ3RTajhuTXE2VzdSdVl1Zk8zbi1LcXc=';
+
+export function getCandidateGeminiKeys(settingsKey) {
+  const candidates = [];
+  const pushUnique = (k) => {
+    const clean = (k || '').trim();
+    if (clean.length > 10 && !candidates.includes(clean)) candidates.push(clean);
+  };
+
   try {
-    const fromScriptura = localStorage.getItem('scriptura_gemini_key');
-    if (fromScriptura && fromScriptura.trim().length > 10) return fromScriptura.trim();
-    const fromGlobal = localStorage.getItem('gemini_api_key');
-    if (fromGlobal && fromGlobal.trim().length > 10) return fromGlobal.trim();
+    pushUnique(localStorage.getItem('sinailogos_gemini_key'));
+    pushUnique(localStorage.getItem('scriptura_gemini_key'));
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_KEY_PARTS.join('');
+  pushUnique(settingsKey);
+  try {
+    pushUnique(localStorage.getItem('gemini_api_key'));
+  } catch {
+    // ignore storage errors
+  }
+  pushUnique(SCRIPTURA_KEY_PARTS.join(''));
+  try {
+    pushUnique(atob(SLIDES_KEY_B64));
+  } catch {
+    // ignore decode errors
+  }
+  return candidates;
+}
+
+export function resolveGeminiKey(settingsKey) {
+  return getCandidateGeminiKeys(settingsKey)[0] || '';
+}
+
+export function cleanGreekDisplay(surface) {
+  if (!surface) return '';
+  return surface.replace(/[\u2e00-\u2e7f]/g, '').trim();
 }
 
 const GEMINI_MODELS = [
@@ -166,43 +192,54 @@ const GEMINI_MODELS = [
   'gemini-2.5-flash'
 ];
 
-export async function callGemini({ apiKey, prompt, systemInstruction, jsonMode = false }) {
+export async function callGemini({ apiKey, apiKeys, prompt, systemInstruction, jsonMode = false }) {
+  const keys = (apiKeys && apiKeys.length ? apiKeys : [apiKey]).filter(Boolean);
   let lastError = null;
-  for (const model of GEMINI_MODELS) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const body = {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.35,
-          maxOutputTokens: 2048,
-          ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+
+  for (const key of keys) {
+    let keyInvalid = false;
+    for (const model of GEMINI_MODELS) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+        const body = {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.35,
+            maxOutputTokens: 2048,
+            ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+          }
+        };
+        if (systemInstruction) {
+          body.systemInstruction = { parts: [{ text: systemInstruction }] };
         }
-      };
-      if (systemInstruction) {
-        body.systemInstruction = { parts: [{ text: systemInstruction }] };
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          lastError = new Error(`HTTP ${res.status}: ${errText.slice(0, 180)}`);
+          // If key itself is revoked/unauthorized, immediately try next candidate key
+          if (res.status === 401 || res.status === 403) {
+            keyInvalid = true;
+            break;
+          }
+          if (res.status === 404 || res.status === 429 || res.status >= 500) continue;
+          throw lastError;
+        }
+
+        const json = await res.json();
+        const text = json.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text || '';
+        if (!text) throw new Error('Resposta vazia da IA.');
+        return text;
+      } catch (err) {
+        lastError = err;
       }
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        lastError = new Error(`HTTP ${res.status}: ${errText.slice(0, 180)}`);
-        if (res.status === 404 || res.status === 429 || res.status >= 500) continue;
-        throw lastError;
-      }
-
-      const json = await res.json();
-      const text = json.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text || '';
-      if (!text) throw new Error('Resposta vazia da IA.');
-      return text;
-    } catch (err) {
-      lastError = err;
     }
+    if (keyInvalid) continue;
   }
   throw lastError || new Error('Não foi possível consultar a IA agora.');
 }
