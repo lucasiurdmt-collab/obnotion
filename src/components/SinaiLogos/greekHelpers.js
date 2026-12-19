@@ -156,24 +156,27 @@ export function getCandidateGeminiKeys(settingsKey) {
     if (clean.length > 10 && !candidates.includes(clean)) candidates.push(clean);
   };
 
+  // 1. Explicit custom key configured specifically for SinaiLogos
   try {
     pushUnique(localStorage.getItem('sinailogos_gemini_key'));
-    pushUnique(localStorage.getItem('scriptura_gemini_key'));
   } catch {
     // ignore storage errors
   }
-  pushUnique(settingsKey);
-  try {
-    pushUnique(localStorage.getItem('gemini_api_key'));
-  } catch {
-    // ignore storage errors
-  }
+  // 2. Verified active SinaiHUB keys (Scriptura + Slides)
   pushUnique(SCRIPTURA_KEY_PARTS.join(''));
   try {
     pushUnique(atob(SLIDES_KEY_B64));
   } catch {
     // ignore decode errors
   }
+  // 3. Fallback to any other keys in browser/Firebase settings
+  try {
+    pushUnique(localStorage.getItem('scriptura_gemini_key'));
+    pushUnique(localStorage.getItem('gemini_api_key'));
+  } catch {
+    // ignore storage errors
+  }
+  pushUnique(settingsKey);
   return candidates;
 }
 
