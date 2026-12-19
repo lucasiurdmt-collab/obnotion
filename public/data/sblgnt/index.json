@@ -1,0 +1,218 @@
+[
+  {
+    "num": 40,
+    "id": "MAT",
+    "name": "Mateus",
+    "chapters": 28,
+    "words": 18329,
+    "size_kb": 788.8
+  },
+  {
+    "num": 41,
+    "id": "MRK",
+    "name": "Marcos",
+    "chapters": 16,
+    "words": 11286,
+    "size_kb": 492.3
+  },
+  {
+    "num": 42,
+    "id": "LUK",
+    "name": "Lucas",
+    "chapters": 24,
+    "words": 19446,
+    "size_kb": 840.0
+  },
+  {
+    "num": 43,
+    "id": "JHN",
+    "name": "João",
+    "chapters": 21,
+    "words": 15438,
+    "size_kb": 649.5
+  },
+  {
+    "num": 44,
+    "id": "ACT",
+    "name": "Atos",
+    "chapters": 28,
+    "words": 18412,
+    "size_kb": 807.5
+  },
+  {
+    "num": 45,
+    "id": "ROM",
+    "name": "Romanos",
+    "chapters": 16,
+    "words": 7055,
+    "size_kb": 301.2
+  },
+  {
+    "num": 46,
+    "id": "1CO",
+    "name": "1 Coríntios",
+    "chapters": 16,
+    "words": 6812,
+    "size_kb": 290.4
+  },
+  {
+    "num": 47,
+    "id": "2CO",
+    "name": "2 Coríntios",
+    "chapters": 13,
+    "words": 4473,
+    "size_kb": 192.8
+  },
+  {
+    "num": 48,
+    "id": "GAL",
+    "name": "Gálatas",
+    "chapters": 6,
+    "words": 2226,
+    "size_kb": 96.3
+  },
+  {
+    "num": 49,
+    "id": "EPH",
+    "name": "Efésios",
+    "chapters": 6,
+    "words": 2416,
+    "size_kb": 103.8
+  },
+  {
+    "num": 50,
+    "id": "PHP",
+    "name": "Filipenses",
+    "chapters": 4,
+    "words": 1626,
+    "size_kb": 70.0
+  },
+  {
+    "num": 51,
+    "id": "COL",
+    "name": "Colossenses",
+    "chapters": 4,
+    "words": 1580,
+    "size_kb": 68.0
+  },
+  {
+    "num": 52,
+    "id": "1TH",
+    "name": "1 Tessalonicenses",
+    "chapters": 5,
+    "words": 1473,
+    "size_kb": 63.4
+  },
+  {
+    "num": 53,
+    "id": "2TH",
+    "name": "2 Tessalonicenses",
+    "chapters": 3,
+    "words": 820,
+    "size_kb": 35.2
+  },
+  {
+    "num": 54,
+    "id": "1TI",
+    "name": "1 Timóteo",
+    "chapters": 6,
+    "words": 1591,
+    "size_kb": 72.1
+  },
+  {
+    "num": 55,
+    "id": "2TI",
+    "name": "2 Timóteo",
+    "chapters": 4,
+    "words": 1235,
+    "size_kb": 55.0
+  },
+  {
+    "num": 56,
+    "id": "TIT",
+    "name": "Tito",
+    "chapters": 3,
+    "words": 659,
+    "size_kb": 30.1
+  },
+  {
+    "num": 57,
+    "id": "PHM",
+    "name": "Filemom",
+    "chapters": 1,
+    "words": 334,
+    "size_kb": 14.2
+  },
+  {
+    "num": 58,
+    "id": "HEB",
+    "name": "Hebreus",
+    "chapters": 13,
+    "words": 4935,
+    "size_kb": 218.0
+  },
+  {
+    "num": 59,
+    "id": "JAS",
+    "name": "Tiago",
+    "chapters": 5,
+    "words": 1739,
+    "size_kb": 75.8
+  },
+  {
+    "num": 60,
+    "id": "1PE",
+    "name": "1 Pedro",
+    "chapters": 5,
+    "words": 1678,
+    "size_kb": 74.6
+  },
+  {
+    "num": 61,
+    "id": "2PE",
+    "name": "2 Pedro",
+    "chapters": 3,
+    "words": 1098,
+    "size_kb": 49.3
+  },
+  {
+    "num": 62,
+    "id": "1JN",
+    "name": "1 João",
+    "chapters": 5,
+    "words": 2137,
+    "size_kb": 88.0
+  },
+  {
+    "num": 63,
+    "id": "2JN",
+    "name": "2 João",
+    "chapters": 1,
+    "words": 245,
+    "size_kb": 10.3
+  },
+  {
+    "num": 64,
+    "id": "3JN",
+    "name": "3 João",
+    "chapters": 1,
+    "words": 219,
+    "size_kb": 9.6
+  },
+  {
+    "num": 65,
+    "id": "JUD",
+    "name": "Judas",
+    "chapters": 1,
+    "words": 459,
+    "size_kb": 20.7
+  },
+  {
+    "num": 66,
+    "id": "REV",
+    "name": "Apocalipse",
+    "chapters": 22,
+    "words": 9833,
+    "size_kb": 411.4
+  }
+]

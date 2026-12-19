@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BookOpen,
+  BookHeart,
   Home,
   CheckCircle2,
   Calendar,
@@ -37,7 +38,18 @@ export default function BottomNav({
         <span className="text-[10px] tracking-tight mt-1">Produtividade</span>
       </button>
 
-      {/* 2. Estudo */}
+      {/* 2. Estudos Bíblicos */}
+      <button
+        onClick={() => setActiveTab('bible_study')}
+        className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
+          activeTab === 'bible_study' ? 'text-amber-400 font-semibold' : 'text-zinc-500 hover:text-zinc-300'
+        }`}
+      >
+        <BookHeart className="w-5 h-5" />
+        <span className="text-[10px] tracking-tight mt-1">Bíblia</span>
+      </button>
+
+      {/* 3. Estudo */}
       <button
         onClick={() => setActiveTab('study')}
         className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
@@ -45,7 +57,7 @@ export default function BottomNav({
         }`}
       >
         <BookOpen className="w-5 h-5" />
-        <span className="text-[10px] tracking-tight mt-1">Estudo</span>
+        <span className="text-[10px] tracking-tight mt-1">Idiomas</span>
       </button>
 
       {/* 3. Ganho de Almas */}

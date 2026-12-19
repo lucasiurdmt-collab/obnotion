@@ -19,6 +19,7 @@ import JournalView from './components/Journal/JournalView';
 import SettingsView from './components/Settings/SettingsView';
 import ProductivityView from './components/Productivity/ProductivityView';
 import StudyView from './components/Study/StudyView';
+import SinaiLogosView from './components/SinaiLogos/SinaiLogosView';
 import SoulsView from './components/Souls/SoulsView';
 import JarvisWidget from './components/Jarvis/JarvisWidget';
 import ReminderManager from './components/Notifications/ReminderManager';
@@ -261,6 +262,14 @@ export default function App() {
 
           {activeTab === 'productivity' && (
             <ProductivityView darkMode={darkMode} />
+          )}
+
+          {activeTab === 'bible_study' && (
+            <SinaiLogosView
+              data={data}
+              updateSection={updateSection}
+              darkMode={darkMode}
+            />
           )}
 
           {activeTab === 'study' && (

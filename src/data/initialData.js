@@ -42,6 +42,7 @@ export const EMPTY_WORKSPACE_DATA = {
   weeklySchedule: [],
   journalEntries: [],
   souls: [],
+  bibleStudyNotes: {},
   settings: {}
 };
 

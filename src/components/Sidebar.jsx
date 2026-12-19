@@ -42,7 +42,8 @@ export default function Sidebar({
 }) {
   const menuItems = [
     { id: 'productivity', label: 'Produtividade', icon: Wand2, badge: null },
-    { id: 'study', label: 'Estudo', icon: BookOpen, badge: 'NOVO', badgeColor: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25' },
+    { id: 'bible_study', label: 'Estudos Bíblicos', icon: BookHeart, badge: 'NOVO', badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+    { id: 'study', label: 'Estudo', icon: BookOpen, badge: null },
     { id: 'souls', label: 'Ganho de Almas', icon: Users, badge: null }
   ];
 
