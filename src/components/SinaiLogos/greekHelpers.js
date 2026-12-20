@@ -189,13 +189,35 @@ export function cleanGreekDisplay(surface) {
   return surface.replace(/[\u2e00-\u2e7f]/g, '').trim();
 }
 
+export function normalizeGreek(text) {
+  if (!text) return '';
+  let s = String(text).trim().split(/[,;/(\s[\]]/, 1)[0];
+  s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  s = s.toLowerCase().replace(/ς/g, 'σ');
+  s = s.replace(/[^\u0370-\u03ff\u1f00-\u1fff]/g, '');
+  return s;
+}
+
+export function lookupGlossEntry(glossMap, lemma) {
+  if (!glossMap || !lemma) return null;
+  const nk = normalizeGreek(lemma);
+  if (!nk) return null;
+  const hit = glossMap[nk];
+  if (!hit) return null;
+  return {
+    page: hit[0],
+    pron: hit[1] || '',
+    gloss: hit[2] || ''
+  };
+}
+
 const GEMINI_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-flash-lite-latest',
   'gemini-2.5-flash'
 ];
 
-export async function callGemini({ apiKey, apiKeys, prompt, systemInstruction, jsonMode = false }) {
+export async function callGemini({ apiKey, apiKeys, prompt, systemInstruction, jsonMode = false, signal }) {
   const keys = (apiKeys && apiKeys.length ? apiKeys : [apiKey]).filter(Boolean);
   let lastError = null;
 
@@ -219,7 +241,8 @@ export async function callGemini({ apiKey, apiKeys, prompt, systemInstruction, j
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
+          body: JSON.stringify(body),
+          signal
         });
 
         if (!res.ok) {
@@ -239,6 +262,7 @@ export async function callGemini({ apiKey, apiKeys, prompt, systemInstruction, j
         if (!text) throw new Error('Resposta vazia da IA.');
         return text;
       } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
         lastError = err;
       }
     }
@@ -247,27 +271,45 @@ export async function callGemini({ apiKey, apiKeys, prompt, systemInstruction, j
   throw lastError || new Error('Não foi possível consultar a IA agora.');
 }
 
-export function buildExegesisPrompt({ ref, ptText, greekWords, bdagEntries }) {
-  const greekLine = greekWords.map((w) => w[0]).join(' ');
+export function buildExegesisPrompt({ ref, ptText, greekWords, bdagEntries, bdagGlosses }) {
+  const greekLine = greekWords.map((w) => cleanGreekDisplay(w[0])).join(' ');
   const wordNotes = greekWords
     .filter((w) => ['V', 'N', 'A', 'D'].includes(w[2]))
     .slice(0, 18)
     .map((w) => {
       const [surface, lemma, pos, parse] = w;
-      return `- ${surface} (raiz: ${lemma}) — ${describeMorphPlain(pos, parse)}`;
+      return `- ${cleanGreekDisplay(surface)} (raiz: ${lemma}) — ${describeMorphPlain(pos, parse)}`;
     })
     .join('\n');
 
-  const bdagBlock = Object.keys(bdagEntries || {}).length
-    ? Object.entries(bdagEntries)
+  const bdagSections = [];
+  if (Object.keys(bdagEntries || {}).length) {
+    bdagSections.push(
+      ...Object.entries(bdagEntries)
         .slice(0, 8)
-        .map(([k, v]) => `[BDAG p.${v.pdf_page}] ${v.headword}: ${v.body.slice(0, 900)}`)
-        .join('\n\n')
-    : '(Ponte local do BDAG não conectada neste momento — use seu conhecimento acadêmico fiel ao léxico BDAG/Louw-Nida.)';
+        .map(([, v]) => `[BDAG Completo p.${v.pdf_page}] ${v.headword}: ${v.body.slice(0, 900)}`)
+    );
+  }
+  if (bdagGlosses && bdagGlosses.length) {
+    const existingPages = new Set(Object.values(bdagEntries || {}).map((v) => v.pdf_page));
+    for (const g of bdagGlosses) {
+      if (!existingPages.has(g.page)) {
+        bdagSections.push(
+          `[BDAG p.${g.page}] ${g.lemma}${g.pron ? ` (${g.pron})` : ''}: ${g.gloss || '(sem glosa curta extraída)'}`
+        );
+      }
+    }
+  }
+
+  const bdagBlock = bdagSections.length
+    ? bdagSections.join('\n\n')
+    : '(Nenhuma entrada do BDAG disponível para este versículo neste momento — use conhecimento fiel ao léxico BDAG/Louw-Nida.)';
 
   return `Analise a passagem **${ref}** do Novo Testamento para um leitor que NÃO sabe absolutamente nada de grego bíblico, mas quer entender a profundidade REAL do texto em português simples, claro, profundo e reverente à Palavra de Deus.
 
-TEXTO EM PORTUGUÊS:
+ATENÇÃO CRÍTICA: Analise EXCLUSIVAMENTE o versículo/trecho ${ref} acima ("${ptText}") e SOMENTE as palavras gregas listadas acima. NÃO confunda nem misture com versículos vizinhos.
+
+TEXTO EM PORTUGUÊS (${ref}):
 "${ptText}"
 
 TEXTO ORIGINAL GREGO (SBLGNT / MorphGNT):
@@ -276,14 +318,16 @@ ${greekLine}
 PALAVRAS-CHAVE DO GREGO (com forma de dicionário e nuance verbal/nominal já traduzida sem jargão):
 ${wordNotes}
 
-ENTRADAS REAIS DO LÉXICO BDAG (4ª ed.) DO COMPUTADOR DO USUÁRIO:
+ENTRADAS REAIS DO LÉXICO BDAG (4ª ed.) EXTRAÍDAS DO PDF DO USUÁRIO:
 ${bdagBlock}
 
-Responda EXCLUSIVAMENTE em JSON válido com exatamente estas 4 chaves de texto (pode usar parágrafos curtos separados por \\n\\n e **negrito** para destacar termos, sem tabelas complexas):
+Responda EXCLUSIVAMENTE em JSON válido com exatamente estas 5 chaves (pode usar parágrafos curtos separados por \\n\\n e **negrito** para destacar termos, sem tabelas complexas):
 {
-  "grego_real": "Explique o peso real da frase no grego original sem aula chata de gramática. Destaque 2 a 4 palavras-chave mostrando a palavra grega (com transliteração simples, ex: logos), o sentido do BDAG e o efeito real do tempo/nuance do verbo se mudar o sentido em português.",
-  "mente_judaica": "Mostre o pano de fundo judaico do 1º século: conexões com o Antigo Testamento/Torá, expressões hebraicas/aramaicas por trás do grego, festas, costumes, templo ou sinagoga que iluminam este texto.",
-  "ouvintes_epoca": "Explique o que as pessoas daquele tempo (judeus, gentios, discípulos, império romano) REALMENTE entenderam e sentiram na hora que ouviram isso pela primeira vez — o choque cultural, espiritual ou prático que hoje costuma passar batido.",
-  "pais_da_igreja": "Traga o que os Pais da Igreja (priorize os que falavam grego nativamente como João Crisóstomo, Atanásio, Basílio, Orígenes, Irineu, além de Agostinho/Jerônimo) ensinaram sobre esta passagem. Regra de ouro: cite apenas ideias e tradições realmente atribuídas a eles; nunca invente citações literais entre aspas falsas. Se houver diversidade de interpretação entre eles, resuma com honestidade."
-}`;
+  "grego_real": "Explique o peso real da frase no grego original de ${ref} sem aula chata de gramática. Destaque 2 a 4 palavras-chave listadas acima mostrando a palavra grega (com transliteração simples), o sentido do BDAG e o efeito real do tempo/nuance do verbo se mudar o sentido em português.",
+  "mente_judaica": "Mostre o pano de fundo judaico do 1º século para ${ref}: conexões com o Antigo Testamento/Torá, expressões hebraicas/aramaicas por trás do grego, festas, costumes, templo ou sinagoga que iluminam este texto.",
+  "ouvintes_epoca": "Explique o que as pessoas daquele tempo (judeus, gentios, discípulos, império romano) REALMENTE entenderam e sentiram na hora que ouviram ${ref} pela primeira vez — o choque cultural, espiritual ou prático que hoje costuma passar batido.",
+  "pais_da_igreja": "Traga o que os Pais da Igreja (priorize os que falavam grego nativamente como João Crisóstomo, Atanásio, Basílio, Orígenes, Irineu, além de Agostinho/Jerônimo) ensinaram sobre ${ref}. Regra de ouro: cite apenas ideias e tradições realmente atribuídas a eles; nunca invente citações literais entre aspas falsas. Se houver diversidade de interpretação entre eles, resuma com honestidade.",
+  "palavras_pt": { "raiz_grega_exata": "significado conciso em português (máx. ~10 palavras) fiel ao BDAG" }
+}
+Inclua em "palavras_pt" cada palavra-chave relevante listada em PALAVRAS-CHAVE DO GREGO usando exatamente a forma de dicionário (raiz) como chave do objeto JSON.`;
 }

@@ -33,12 +33,13 @@ import {
   lookupBdagBatch,
   getCandidateGeminiKeys,
   cleanGreekDisplay,
+  lookupGlossEntry,
   callGemini,
   buildExegesisPrompt,
   BDAG_URL
 } from './greekHelpers';
 
-const CACHE_PREFIX = 'sinailogos_cache_v1_';
+const CACHE_PREFIX = 'sinailogos_cache_v2_';
 
 function loadCache(key) {
   try {
@@ -75,12 +76,15 @@ export default function SinaiLogosView({
   const [selectedEnd, setSelectedEnd] = useState(null);
 
   const [bdagStatus, setBdagStatus] = useState({ checked: false, online: false, meta: {} });
-  const [selectedWord, setSelectedWord] = useState(null); // { surface, lemma, pos, parse, bdag, aiExplain, loading }
+  const [bdagGlossMap, setBdagGlossMap] = useState(null);
+  const [hoveredWordIdx, setHoveredWordIdx] = useState(null);
+  const [selectedWord, setSelectedWord] = useState(null); // { surface, lemma, pos, parse, bdag, glossEntry, aiExplain, loading }
 
   const [analysis, setAnalysis] = useState(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState('');
   const [analysisUsedBdag, setAnalysisUsedBdag] = useState(false);
+  const [analysisBdagSource, setAnalysisBdagSource] = useState(''); // 'full' | 'gloss' | ''
 
   const [question, setQuestion] = useState('');
   const [qaHistory, setQaHistory] = useState([]);
@@ -95,6 +99,9 @@ export default function SinaiLogosView({
 
   const [copiedRef, setCopiedRef] = useState(false);
   const rightPaneRef = useRef(null);
+  const exegesisReqIdRef = useRef(0);
+  const exegesisAbortRef = useRef(null);
+  const wordReqIdRef = useRef(0);
 
   const currentBook = useMemo(
     () => NT_BOOKS.find((b) => b.num === bookNum) || NT_BOOKS[3],
@@ -103,12 +110,20 @@ export default function SinaiLogosView({
 
   const bibleNotes = data?.bibleStudyNotes || {};
 
-  // Check local BDAG bridge once on mount
+  // Check local BDAG bridge and load compact NT BDAG gloss index once on mount
   useEffect(() => {
     let mounted = true;
     checkBdagHealth().then((res) => {
       if (mounted) setBdagStatus({ checked: true, ...res });
     });
+    fetch(`${import.meta.env.BASE_URL}data/nt_bdag_glosses.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (mounted && json) setBdagGlossMap(json);
+      })
+      .catch(() => {
+        // gracefully fallback
+      });
     try {
       setCustomKeyDraft(localStorage.getItem('sinailogos_gemini_key') || '');
     } catch {
@@ -116,6 +131,7 @@ export default function SinaiLogosView({
     }
     return () => {
       mounted = false;
+      if (exegesisAbortRef.current) exegesisAbortRef.current.abort();
     };
   }, []);
 
@@ -222,14 +238,25 @@ export default function SinaiLogosView({
 
   const runExegesis = async (forceRefresh = false) => {
     if (!selectedRange || !selectedPtText) return;
+    const reqId = ++exegesisReqIdRef.current;
+    if (exegesisAbortRef.current) {
+      exegesisAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    exegesisAbortRef.current = controller;
+
+    const targetRef = selectedRef;
     const cacheKey = `${bookNum}_${chapter}_${selectedRange.start}_${selectedRange.end}_${translation}`;
 
     if (!forceRefresh) {
       const cached = loadCache(cacheKey);
-      if (cached) {
-        setAnalysis(cached.data);
+      if (cached && cached.data && (!cached.data.ref || cached.data.ref === targetRef)) {
+        if (reqId !== exegesisReqIdRef.current) return;
+        setAnalysis({ ...cached.data, ref: targetRef });
         setAnalysisUsedBdag(!!cached.usedBdag);
+        setAnalysisBdagSource(cached.bdagSource || (cached.usedBdag ? 'full' : ''));
         setAnalysisError('');
+        setAnalysisLoading(false);
         return;
       }
     }
@@ -237,21 +264,42 @@ export default function SinaiLogosView({
     setAnalysisLoading(true);
     setAnalysisError('');
     setAnalysis(null);
+    setAnalysisBdagSource('');
 
     try {
       let bdagEntries = {};
-      let usedBdag = false;
+      let usedFullBdag = false;
       if (bdagStatus.online && selectedGreekWords.length) {
         const keywords = pickKeyWords(selectedGreekWords, 10);
         bdagEntries = await lookupBdagBatch(keywords);
-        usedBdag = Object.keys(bdagEntries).length > 0;
+        usedFullBdag = Object.keys(bdagEntries).length > 0;
       }
+      if (reqId !== exegesisReqIdRef.current) return;
+
+      // Also collect concise BDAG PDF glosses from bundled index so BDAG always grounds the AI
+      const bdagGlosses = [];
+      const seenGlossLemmas = new Set();
+      if (bdagGlossMap && selectedGreekWords.length) {
+        for (const w of selectedGreekWords) {
+          const [, lemma, pos] = w;
+          if (!lemma || seenGlossLemmas.has(lemma) || !['V', 'N', 'A', 'D'].includes(pos)) continue;
+          const hit = lookupGlossEntry(bdagGlossMap, lemma);
+          if (hit) {
+            seenGlossLemmas.add(lemma);
+            bdagGlosses.push({ lemma, ...hit });
+          }
+          if (bdagGlosses.length >= 16) break;
+        }
+      }
+      const bdagSource = usedFullBdag ? 'full' : bdagGlosses.length > 0 ? 'gloss' : '';
+      const usedBdag = usedFullBdag || bdagGlosses.length > 0;
 
       const prompt = buildExegesisPrompt({
-        ref: selectedRef,
+        ref: targetRef,
         ptText: selectedPtText,
         greekWords: selectedGreekWords,
-        bdagEntries
+        bdagEntries,
+        bdagGlosses
       });
 
       const apiKeys = getCandidateGeminiKeys(data?.settings?.geminiApiKey);
@@ -259,22 +307,30 @@ export default function SinaiLogosView({
         apiKeys,
         prompt,
         systemInstruction:
-          'Você é um erudito bíblico paciente e claro, especializado em grego koiné, contexto judaico do 1º século e Pais da Igreja. Fale sempre em português brasileiro acessível, caloroso e profundo, sem jargão acadêmico desnecessário. Nunca invente citações falsas.',
-        jsonMode: true
+          'Você é um erudito bíblico paciente e claro, especializado em grego koiné, contexto judaico do 1º século e Pais da Igreja. Fale sempre em português brasileiro acessível, caloroso e profundo, sem jargão acadêmico desnecessário. Nunca invente citações falsas. Analise exclusivamente o versículo informado.',
+        jsonMode: true,
+        signal: controller.signal
       });
+      if (reqId !== exegesisReqIdRef.current) return;
 
       const cleanJson = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
       const parsed = JSON.parse(cleanJson);
-      setAnalysis(parsed);
+      const tagged = { ...parsed, ref: targetRef };
+      setAnalysis(tagged);
       setAnalysisUsedBdag(usedBdag);
-      saveCache(cacheKey, { data: parsed, usedBdag, ts: Date.now() });
+      setAnalysisBdagSource(bdagSource);
+      saveCache(cacheKey, { data: tagged, usedBdag, bdagSource, ts: Date.now() });
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (reqId !== exegesisReqIdRef.current) return;
       console.error('SinaiLogos analysis error:', err);
       setAnalysisError(
         `Não foi possível gerar a análise agora (${err.message}). Verifique sua conexão ou a chave da API.`
       );
     } finally {
-      setAnalysisLoading(false);
+      if (reqId === exegesisReqIdRef.current) {
+        setAnalysisLoading(false);
+      }
     }
   };
 
@@ -282,6 +338,7 @@ export default function SinaiLogosView({
   useEffect(() => {
     if (selectedRange && selectedPtText) {
       setSelectedWord(null);
+      setHoveredWordIdx(null);
       setQaHistory([]);
       runExegesis(false);
       if (rightPaneRef.current) rightPaneRef.current.scrollTop = 0;
@@ -301,7 +358,10 @@ export default function SinaiLogosView({
   };
 
   const handleWordClick = async (w) => {
+    const reqId = ++wordReqIdRef.current;
     const [surface, lemma, pos, parse] = w;
+    const glossEntry = lookupGlossEntry(bdagGlossMap, lemma);
+    const targetRef = selectedRef;
     setSelectedWord({
       surface,
       lemma,
@@ -309,6 +369,7 @@ export default function SinaiLogosView({
       parse,
       plainMorph: describeMorphPlain(pos, parse),
       bdag: null,
+      glossEntry,
       aiExplain: '',
       loading: true
     });
@@ -317,31 +378,37 @@ export default function SinaiLogosView({
     if (bdagStatus.online) {
       bdagHit = await lookupBdagWord(lemma);
     }
+    if (reqId !== wordReqIdRef.current) return;
 
     let aiExplain = '';
     try {
       const apiKeys = getCandidateGeminiKeys(data?.settings?.geminiApiKey);
       const bdagCtx = bdagHit
-        ? `Verbete REAL do BDAG (p. ${bdagHit.pdf_page}):\n${bdagHit.body.slice(0, 1800)}`
-        : '(Sem conexão local com o BDAG; explique com fidelidade ao léxico BDAG.)';
+        ? `Verbete COMPLETO do BDAG (p. ${bdagHit.pdf_page}):\n${bdagHit.body.slice(0, 1800)}`
+        : glossEntry
+        ? `Glosa REAL extraída do BDAG PDF (p. ${glossEntry.page})${glossEntry.pron ? ` [${glossEntry.pron}]` : ''}: ${glossEntry.gloss || '(verbete sem glosa curta)'}`
+        : '(Sem entrada local do BDAG; explique com fidelidade ao léxico BDAG.)';
 
       aiExplain = await callGemini({
         apiKeys,
-        prompt: `Explique a palavra grega **${surface}** (raiz de dicionário: **${lemma}**) no contexto de **${selectedRef}** ("${selectedPtText}") para alguém que não sabe nada de grego.
+        prompt: `Explique a palavra grega **${cleanGreekDisplay(surface)}** (raiz de dicionário: **${lemma}**) no contexto de **${targetRef}** ("${selectedPtText}") para alguém que não sabe nada de grego.
 
 ${bdagCtx}
 
 Responda em português simples em no máximo 3 parágrafos curtos:
-1. O sentido direto dessa palavra (e se houver nuance especial no BDAG, destaque).
-2. Como o uso dela nesta frase específica de ${selectedRef} muda ou aprofunda o que lemos em português.
+1. O sentido direto dessa palavra (destaque o sentido registrado no BDAG).
+2. Como o uso dela nesta frase específica de ${targetRef} muda ou aprofunda o que lemos em português.
 3. Um resumo fiel do uso bíblico dela em outras passagens do Novo Testamento (sem exageros ou etimologias inventadas).`,
         jsonMode: false
       });
     } catch {
       aiExplain = bdagHit
         ? 'Não foi possível traduzir agora com a IA, mas o verbete original do seu BDAG está exibido abaixo.'
+        : glossEntry?.gloss
+        ? `Definição do seu BDAG PDF (p. ${glossEntry.page}): ${glossEntry.gloss}`
         : 'Não foi possível consultar a IA para esta palavra agora.';
     }
+    if (reqId !== wordReqIdRef.current) return;
 
     setSelectedWord({
       surface,
@@ -350,6 +417,7 @@ Responda em português simples em no máximo 3 parágrafos curtos:
       parse,
       plainMorph: describeMorphPlain(pos, parse),
       bdag: bdagHit,
+      glossEntry,
       aiExplain,
       loading: false
     });
@@ -735,14 +803,16 @@ ${analysis.pais_da_igreja}`;
                     >
                       {selectedRef}
                     </h2>
-                    {analysisUsedBdag && (
+                    {(analysisUsedBdag || bdagGlossMap) && (
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                        BDAG PDF
+                        {analysisBdagSource === 'full' || bdagStatus.online
+                          ? 'BDAG Completo'
+                          : 'Léxico BDAG (PDF)'}
                       </span>
                     )}
                   </div>
                   <p className={`text-[11px] ${mutedText}`}>
-                    Clique em uma palavra grega abaixo para abrir o verbete detalhado.
+                    Passe o mouse em uma palavra grega para ver o BDAG na hora, ou clique para estudo completo.
                   </p>
                 </div>
 
@@ -859,21 +929,84 @@ ${analysis.pais_da_igreja}`;
                         selectedWord &&
                         selectedWord.surface === surface &&
                         selectedWord.lemma === lemma;
+                      const glossEntry = lookupGlossEntry(bdagGlossMap, lemma);
+                      const ptGloss =
+                        analysis && analysis.ref === selectedRef
+                          ? analysis.palavras_pt?.[lemma]
+                          : null;
+                      const isHovered = hoveredWordIdx === idx;
                       return (
-                        <button
+                        <div
                           key={`${idx}-${surface}`}
-                          onClick={() => handleWordClick(w)}
-                          title={`Raiz: ${lemma} • ${describeMorphPlain(pos, parse)}`}
-                          className={`px-2 py-0.5 rounded-lg text-[15px] font-serif transition-all border ${
-                            isActive
-                              ? 'bg-amber-500/25 border-amber-400 text-amber-100'
-                              : darkMode
-                              ? 'bg-white/[0.03] border-white/[0.06] text-zinc-200 hover:border-amber-500/40 hover:bg-amber-500/10'
-                              : 'bg-zinc-50 border-zinc-200 text-zinc-800 hover:bg-amber-50'
-                          }`}
+                          className="relative"
+                          onMouseEnter={() => setHoveredWordIdx(idx)}
+                          onMouseLeave={() => setHoveredWordIdx((cur) => (cur === idx ? null : cur))}
                         >
-                          {cleanGreekDisplay(surface)}
-                        </button>
+                          <button
+                            onClick={() => handleWordClick(w)}
+                            className={`px-2 py-0.5 rounded-lg text-[15px] font-serif transition-all border ${
+                              isActive
+                                ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                                : darkMode
+                                ? 'bg-white/[0.03] border-white/[0.06] text-zinc-200 hover:border-amber-500/40 hover:bg-amber-500/10'
+                                : 'bg-zinc-50 border-zinc-200 text-zinc-800 hover:bg-amber-50'
+                            }`}
+                          >
+                            {cleanGreekDisplay(surface)}
+                          </button>
+
+                          {isHovered && (
+                            <div
+                              className={`pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-40 w-64 p-3 rounded-xl border shadow-2xl space-y-1.5 text-left ${
+                                darkMode
+                                  ? 'bg-[#191612] border-amber-500/35 text-zinc-100'
+                                  : 'bg-white border-amber-300 text-zinc-900'
+                              }`}
+                            >
+                              <div className="flex items-baseline justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="text-sm font-serif font-bold text-amber-300">
+                                    {cleanGreekDisplay(surface)}
+                                  </span>
+                                  {glossEntry?.pron && (
+                                    <span className="text-[10px] italic text-zinc-400 ml-1.5">
+                                      {glossEntry.pron}
+                                    </span>
+                                  )}
+                                </div>
+                                {glossEntry?.page && (
+                                  <span className="flex-shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                    BDAG p.{glossEntry.page}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="text-[10px] font-mono text-zinc-400">
+                                raiz: <strong className="text-zinc-200">{lemma}</strong>
+                              </div>
+
+                              {ptGloss && (
+                                <p className="text-[11px] font-semibold text-amber-200 leading-snug">
+                                  {ptGloss}
+                                </p>
+                              )}
+
+                              {glossEntry?.gloss && (
+                                <p className="text-[10.5px] text-zinc-300 leading-snug border-t border-white/[0.08] pt-1">
+                                  {glossEntry.gloss}
+                                </p>
+                              )}
+
+                              <p className="text-[10px] text-zinc-400 leading-snug">
+                                {describeMorphPlain(pos, parse)}
+                              </p>
+
+                              <p className="text-[9.5px] font-mono text-amber-400/80 pt-0.5">
+                                Clique para estudo completo
+                              </p>
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -928,7 +1061,7 @@ ${analysis.pais_da_igreja}`;
                         <ReactMarkdown>{selectedWord.aiExplain}</ReactMarkdown>
                       </div>
 
-                      {selectedWord.bdag && (
+                      {selectedWord.bdag ? (
                         <details className="pt-2 border-t border-amber-500/20">
                           <summary className="text-[11px] font-mono text-emerald-300 cursor-pointer hover:underline">
                             Ver verbete original do seu BDAG PDF (p. {selectedWord.bdag.pdf_page})
@@ -937,6 +1070,20 @@ ${analysis.pais_da_igreja}`;
                             {selectedWord.bdag.body}
                           </pre>
                         </details>
+                      ) : (
+                        selectedWord.glossEntry && (
+                          <div className="pt-2 border-t border-amber-500/20 text-[11px] space-y-1">
+                            <span className="font-mono text-emerald-300">
+                              BDAG PDF (p. {selectedWord.glossEntry.page})
+                              {selectedWord.glossEntry.pron ? ` · ${selectedWord.glossEntry.pron}` : ''}
+                            </span>
+                            {selectedWord.glossEntry.gloss && (
+                              <p className="text-zinc-300 leading-relaxed">
+                                {selectedWord.glossEntry.gloss}
+                              </p>
+                            )}
+                          </div>
+                        )
                       )}
                     </>
                   )}
@@ -961,8 +1108,8 @@ ${analysis.pais_da_igreja}`;
                 </div>
               )}
 
-              {/* The 4 Core Exegesis Blocks */}
-              {analysis && !analysisLoading && (
+              {/* The 4 Core Exegesis Blocks (strictly matched to selectedRef) */}
+              {analysis && analysis.ref === selectedRef && !analysisLoading && (
                 <div className="space-y-3.5">
                   <ExegesisBlock
                     icon={Search}
